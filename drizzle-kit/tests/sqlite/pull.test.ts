@@ -19,6 +19,8 @@ import {
 import { interimToDDL } from 'src/dialects/sqlite/ddl';
 import { fromDatabaseForDrizzle } from 'src/dialects/sqlite/introspect';
 import { expect, test } from 'vitest';
+import { ddlToTypeScript } from 'src/dialects/sqlite/typescript';
+import { tsc } from 'tests/utils';
 import { dbFrom, diffAfterPull, push } from './mocks';
 
 test('introspect tables with fk constraint', async () => {
@@ -1426,4 +1428,23 @@ test('Issue 6493', async () => {
 
 	expect(pushSqlStatements).toStrictEqual([]);
 	expect(generateSqlStatements).toStrictEqual([]);
+});
+
+// https://github.com/drizzle-team/drizzle-orm/issues/6755
+test('introspect column without a declared type', async () => {
+	const sqlite = new Database(':memory:');
+	const db = dbFrom(sqlite);
+	await db.run('CREATE TABLE `t`(`id` integer primary key, `c`, `d` NOT NULL);');
+
+	const schema = await fromDatabaseForDrizzle(db, () => true, () => {}, {
+		table: '__drizzle_migrations',
+		schema: 'drizzle',
+	});
+	const { ddl } = interimToDDL(schema);
+	const file = ddlToTypeScript(ddl, 'camel', schema.viewsToColumns, 'sqlite');
+
+	expect(file.file).not.toMatch(/customType\(\)/);
+	expect(file.file).toContain(`c: customType({ dataType: () => '' })()`);
+	expect(file.file).toContain(`d: customType({ dataType: () => '' })().notNull()`);
+	await tsc(file.file);
 });
